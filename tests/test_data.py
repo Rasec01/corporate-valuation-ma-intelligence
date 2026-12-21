@@ -72,6 +72,17 @@ FACTS = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [
 ]}}}}}
 
 
+def test_xbrl_years_come_from_whichever_tag_reports_them():
+    f = {"facts": {"us-gaap": {
+        "Revenues": {"units": {"USD": [
+            {"start": "2017-01-01", "end": "2017-12-31", "val": 7017, "form": "10-K", "filed": "2018-02-27", "accn": "x"}]}},
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": [
+            {"start": "2017-01-01", "end": "2017-12-31", "val": 7017, "form": "10-K", "filed": "2019-02-28", "accn": "y"},
+            {"start": "2020-01-01", "end": "2020-12-31", "val": 8086, "form": "10-K", "filed": "2021-02-23", "accn": "z"}]}}}}}
+    got = annual_facts(f, "revenue")
+    assert list(got) == [2017, 2020] and got[2017]["tag"] == "Revenues" and got[2020]["value"] == 8086
+
+
 def test_xbrl_annual_facts_keep_full_years_from_10ks_as_first_reported():
     got = annual_facts(FACTS, "revenue")
     assert list(got) == [2020] and got[2020]["value"] == 8086000000 and got[2020]["accn"] == "a"
@@ -92,3 +103,23 @@ def test_real_panel_is_consistent_and_cited():
     assert rev.value == 8803e6 and rev.doc_id == "ACTIVISIONBLIZZARD_2022_10K" and rev.quote.replace(",", "").endswith("8803")
     assert latest[("MSFT", "revenue", 2022)].value == 198270e6
     assert ("ATVI", "revenue", 2021) not in panel.as_of(obs_, date(2022, 1, 14))
+
+
+def test_filing_value_matches_the_same_filing_and_fiscal_year_end():
+    from cvm.data.sources import filing_value
+    f = {"facts": {"us-gaap": {"StockholdersEquity": {"units": {"USD": [
+        {"end": "2018-01-01", "val": 9553, "form": "10-K", "filed": "2019-02-28", "accn": "a"},   # opening balance
+        {"end": "2018-12-31", "val": 11392, "form": "10-K", "filed": "2019-02-28", "accn": "a"},
+        {"end": "2018-12-31", "val": 11000, "form": "10-K", "filed": "2020-02-27", "accn": "b"}]}}}}}
+    assert filing_value(f, "total_equity", "2019-02-28", "2018-12-31") == (11392, "StockholdersEquity")
+    assert filing_value(f, "total_equity", "2021-02-23", "2018-12-31") is None
+
+
+def test_trailing_twelve_months_to_q3_2021():
+    from cvm.data import interim
+    doc = interim.load()
+    assert doc["source"]["filed"] == "2021-11-02" < "2022-01-14"            # public before the valuation date
+    t = interim.ttm(doc, {"revenue": 8086e6, "operating_income": 2734e6, "net_income": 2197e6})
+    assert t["revenue"]["value"] == 8086e6 + 6640e6 - 5674e6 == 9052e6
+    assert t["operating_income"]["value"] == 3173e6 and t["net_income"]["value"] == 2644e6
+    assert t["cash"]["value"] == 9718e6 and t["long_term_debt"]["value"] == 3607e6
