@@ -99,8 +99,32 @@ XBRL_TAGS: dict[str, list[str]] = {
     "cash": ["CashAndCashEquivalentsAtCarryingValue"],
     "cfo": ["NetCashProvidedByUsedInOperatingActivities"],
     "capex": ["PaymentsToAcquirePropertyPlantAndEquipment"],
-    "depreciation_amortization": ["DepreciationDepletionAndAmortization", "DepreciationAmortizationAndOther"],
+    "depreciation_amortization": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
+                                  "DepreciationAmortizationAndOther"],
+    "long_term_debt": ["LongTermDebtNoncurrent"],
 }
+
+
+def filing_value(facts: dict, concept: str, filed: str, period_end: str) -> tuple[float, str] | None:
+    """
+    The value a given 10-K (identified by its filing date) reported for a concept and fiscal year-end, with the
+    tag it used: the like-for-like comparison for a value extracted from that same filing.
+    Flows must span about a year; balances must sit at the fiscal year-end (not, say, an opening balance).
+    """
+    from datetime import date as _d
+    gaap = facts.get("facts", {}).get("us-gaap", {})
+    end = _d.fromisoformat(period_end)
+    for tag in XBRL_TAGS[concept]:
+        for rows in gaap.get(tag, {}).get("units", {}).values():
+            for r in rows:
+                if r.get("form") != "10-K" or r.get("filed") != filed:
+                    continue
+                if abs((_d.fromisoformat(r["end"]) - end).days) > 7:
+                    continue
+                if "start" in r and not 350 <= (_d.fromisoformat(r["end"]) - _d.fromisoformat(r["start"])).days <= 380:
+                    continue
+                return r["val"], tag
+    return None
 
 
 def fetch_company_facts(cik: int, user_agent: str | None = None) -> dict:
@@ -120,10 +144,13 @@ def annual_facts(facts: dict, concept: str) -> dict[int, dict]:
     """
     from datetime import date as _d
     gaap = facts.get("facts", {}).get("us-gaap", {})
+    out: dict[int, dict] = {}
+    # filers change tags over time (Revenues before 2018, RevenueFromContractWithCustomer... after ASC 606), so each
+    # year is taken from the first tag in the list that reports it
     for tag in XBRL_TAGS[concept]:
         if tag not in gaap:
             continue
-        out: dict[int, dict] = {}
+        found: dict[int, dict] = {}
         for unit, rows in gaap[tag]["units"].items():
             for r in rows:
                 if r.get("form") != "10-K":
@@ -133,9 +160,9 @@ def annual_facts(facts: dict, concept: str) -> dict[int, dict]:
                     if not 350 <= days <= 380:
                         continue
                 fy = _d.fromisoformat(r["end"]).year
-                prev = out.get(fy)
+                prev = found.get(fy)
                 if prev is None or r["filed"] < prev["filed"]:
-                    out[fy] = {"value": r["val"], "filed": r["filed"], "accn": r["accn"], "tag": tag, "unit": unit}
-        if out:
-            return out
-    return {}
+                    found[fy] = {"value": r["val"], "filed": r["filed"], "accn": r["accn"], "tag": tag, "unit": unit}
+        for fy, x in found.items():
+            out.setdefault(fy, x)
+    return dict(sorted(out.items()))
