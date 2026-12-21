@@ -47,22 +47,30 @@ def cmd_show(a):
 
 
 def cmd_xbrl(a):
-    from .data.sources import annual_facts, fetch_company_facts, XBRL_TAGS
-    cik = next(f.cik for f in filings(a.ticker))
-    facts = fetch_company_facts(cik)
-    latest = panel.latest(panel.build(filings(a.ticker))[0])
+    """Every value extracted from a 10-K against the XBRL the same 10-K filed with the SEC."""
+    from .data.sources import XBRL_TAGS, fetch_company_facts, filing_value
+    fs = filings(a.ticker)
+    facts = fetch_company_facts(fs[0].cik)
+    fye = {f.doc_id: f.fiscal_year_end for f in fs}
+    obs, _ = panel.build(fs)
     n = ok = 0
-    for concept in XBRL_TAGS:
-        for fy, x in sorted(annual_facts(facts, concept).items()):
-            o = latest.get((a.ticker, concept, fy))
-            if not o:
-                continue
-            n += 1
-            same = abs(o.value - x["value"]) <= 0.005 * max(abs(x["value"]), 1)
-            ok += same
-            if not same:
-                print(f"  {concept} {fy}: extracted {o.value:,.0f} (p.{o.page}) vs XBRL {x['value']:,.0f} ({x['tag']})")
-    print(f"{ok} of {n} extracted values equal the SEC XBRL value")
+    missing: dict[str, int] = {}
+    for o in obs:
+        if o.concept not in XBRL_TAGS:
+            continue
+        x = filing_value(facts, o.concept, o.filed.isoformat(), f"{o.fiscal_year}-{fye[o.doc_id]}")
+        if x is None:
+            missing[o.concept] = missing.get(o.concept, 0) + 1
+            continue
+        n += 1
+        tol = 0.005 if o.concept.startswith("eps") else 0.5
+        if abs(o.value - x[0]) <= tol:
+            ok += 1
+        else:
+            print(f"  {o.concept} {o.fiscal_year} ({o.doc_id} p.{o.page}): extracted {o.value:,.2f} vs XBRL {x[0]:,.2f} ({x[1]})")
+    print(f"{ok} of {n} extracted values equal what the same filing reported in XBRL")
+    if missing:
+        print("not in the SEC's standard-taxonomy facts (e.g. a company-specific tag):", missing)
 
 
 def main():
