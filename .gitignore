@@ -1,0 +1,7 @@
+data/filings/
+data/*.duckdb
+.cache/
+__pycache__/
+.pytest_cache/
+outputs/
+.env
