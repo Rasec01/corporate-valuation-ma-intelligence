@@ -5,3 +5,7 @@ __pycache__/
 .pytest_cache/
 outputs/
 .env
+# downloaded inputs, pinned by SHA-256 in cvm/data/external.py
+data/external/*.htm
+data/external/*.xls
+data/external/*.xlsx
