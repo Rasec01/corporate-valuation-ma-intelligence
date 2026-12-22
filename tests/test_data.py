@@ -123,3 +123,11 @@ def test_trailing_twelve_months_to_q3_2021():
     assert t["revenue"]["value"] == 8086e6 + 6640e6 - 5674e6 == 9052e6
     assert t["operating_income"]["value"] == 3173e6 and t["net_income"]["value"] == 2644e6
     assert t["cash"]["value"] == 9718e6 and t["long_term_debt"]["value"] == 3607e6
+
+
+def test_external_inputs_are_pinned_and_the_committed_ones_are_present():
+    from cvm.data import external
+    assert all(len(e.sha256) == 64 for e in external.EXTERNAL)
+    status = dict(external.check())
+    assert all(status[e.name] == "ok" for e in external.EXTERNAL if e.committed)
+    assert external.unaffected_price()["close"] == 65.39 and round(95 / 65.39 - 1, 3) == 0.453
