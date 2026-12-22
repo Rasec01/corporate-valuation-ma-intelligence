@@ -5,3 +5,4 @@ numpy>=1.26
 scipy>=1.11
 xlsxwriter>=3.1
 pytest>=8.0
+openpyxl>=3.1
