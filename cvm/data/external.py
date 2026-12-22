@@ -31,7 +31,7 @@ class External:
 EXTERNAL = [
     External("ATVI_10Q_2021Q3_xbrl.json", "54408043ab88637ab8b82d3ad8b4b4bbfa89c7a4df88e945223543bba171b2af", f"{SEC}/718877/000162828021021200/", "2021-11-02",
              "Q3 2021 balances and year-to-date flows (trailing twelve months)", committed=True),
-    External("atvi_close_2022-01-14.json", "d5f46eb193a95f0159076b09f35a30689fc397bbb3cc1635b162aa6bddf92209",
+    External("atvi_close_2022-01-14.json", "b47cf0ea4655725b282a82becc6337cf950a6ac822952ad00418bbe4c5468562",
              "Yahoo Finance daily history; consistent with the proxy's 45.3% premium for $95.00", "2022-01-14",
              "unaffected share price", committed=True),
     External("damodaran_betas_2022-01.xls", "629c65f67efd27c837cef3d22506203c15499d398149a3b8da195e9ced81b255",
@@ -55,8 +55,12 @@ def path(name: str) -> Path:
 
 
 def digest(p: Path) -> str:
-    """SHA-256 of the file, ignoring a leading UTF-8 byte-order mark (PowerShell's Out-File adds one)."""
-    return hashlib.sha256(p.read_bytes().removeprefix(b"\xef\xbb\xbf")).hexdigest()
+    """SHA-256 of the file. For JSON, a leading byte-order mark and Windows line endings are ignored
+    (PowerShell's Out-File adds both); other files are hashed as downloaded."""
+    b = p.read_bytes()
+    if p.suffix == ".json":
+        b = b.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")
+    return hashlib.sha256(b).hexdigest()
 
 
 def check() -> list[tuple[str, str]]:
