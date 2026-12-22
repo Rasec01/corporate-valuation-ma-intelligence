@@ -16,8 +16,8 @@ The plan is in [`docs/DESIGN.md`](docs/DESIGN.md).
 | 1 | Cited historical data: panel, restatements, as-of views, DuckDB store, SEC XBRL cross-check, Q3 2021 interim figures | **done** |
 | 2 | Three-statement forecast by segment, Excel model with live formulas | **done** |
 | 3 | WACC, DCF, multiples, sensitivity; benchmarked against the merger-proxy fairness analysis | **done** |
-| 4 | Accretion/dilution, premium, financing, purchase-price allocation; checked against Microsoft's reported figures | next |
-| 5 | Investment memorandum | planned |
+| 4 | Premium, financing, accretion/dilution, purchase-price allocation; checked against Microsoft's reported figures | **done** |
+| 5 | Investment memorandum | next |
 
 ## Step 1: the cited panel
 
@@ -71,7 +71,7 @@ Diluted EPS ($)      2.40   1.95   2.82   3.23   3.24   3.50    3.67    3.80    
 Free cash flow                           2,978  2,844  3,114   3,230   3,332   3,436
 2021E vs company outlook: revenue +0m, EPS -0.04; balance sheet balances (max gap 1.1e-11)
 workbook with live formulas -> outputs/ATVI_model.xlsx
-recalculated in LibreOffice: 539 formula cells, largest relative difference from Python 1.1e-11
+recalculated in LibreOffice: 547 formula cells, largest relative difference from Python 1.1e-11
 ```
 
 - **Revenue by segment.** Activision, Blizzard and King grow at year-by-year input rates; other segments are a
@@ -140,7 +140,52 @@ method check: management cash flows through this DCF with Allen & Company's rang
   valuation reads from it.
 
 The Valuation sheet of the workbook holds all of this as live formulas linked to the Model sheet, including the
-sensitivity grid; the LibreOffice check in CI now compares 539 cells.
+sensitivity grid.
+
+## Step 4: the deal from Microsoft's side
+
+```
+$ python -m cvm deal
+premium 45.3% to the unaffected price ($23.2bn); equity value $74.6bn, enterprise value $66.9bn; the offer is 4.0% below the DCF value of $98.91
+financing: all cash, 57% of Microsoft's $130bn of cash and short-term investments (June 2021), after-tax cost 1.29%
+Microsoft FY2023 diluted EPS with Activision from 1 July 2022 (standalone $9.68):
+  announcement assumptions                     $9.71  +0.3%
+    same, without forgone interest             $9.84  +1.6%
+  actual allocation (Note 8)                   $9.48  -2.1%
+    same, without forgone interest             $9.71  +0.3%
+    same, Activision's actual 2022 earnings    $9.55  -1.3%
+  Microsoft's reported pro forma               $9.55  -1.3%
+first-year amortization of acquired intangibles: $1,864m assumed, $3,072m actual (technology intangibles written off over 4 years)
+Microsoft's pro forma implies Activision earned $1,507m; it reported $1,513m for 2022; this forecast had $2,643m
+goodwill: $48.1bn estimated, $51.0bn reported; intangibles 25% of price assumed, 29% reported
+2022 revenue: forecast 8,956, reported 7,528 (+19%)
+2022 operating income: forecast 3,105, reported 1,670 (+86%)
+2022 net income: forecast 2,541, reported 1,513 (+68%)
+```
+
+- **Premium and price.** $95.00 is a 45.3% premium to the unaffected close ($23.2bn), an equity value of $74.6bn
+  and 18.8x 2022E adjusted EBITDA, and 4% below this model's DCF value, so at a 6.6% WACC the price needs no
+  synergies to pay off; at the market's implied 9.0% it needs $23.2bn of them.
+- **Financing.** All cash: 57% of the $130bn of cash and short-term investments Microsoft reported in June 2021,
+  at an after-tax cost of 1.3% (its FY2021 interest yield).
+- **Accretion or dilution, on Microsoft's reported FY2023.** Microsoft's own FY2023 (to June 2023) is the standalone
+  base, and Activision is added from 1 July 2022, the basis of Microsoft's pro forma in Note 8. With the
+  announcement-day assumptions (a quarter of the price in intangibles amortized over ten years) the deal is
+  neutral (+0.3%). The reported allocation front-loads amortization: $9.7bn of technology intangibles over four
+  years make the first-year charge $3.1bn, not $1.9bn.
+- **The method reproduces Microsoft's number.** With Activision's reported 2022 earnings in place of the forecast,
+  the pro forma rebuilt from Note 8 gives $9.55, exactly the figure Microsoft reported (-1.3%). Working backwards,
+  Microsoft's pro forma implies Activision earned $1,507m; Activision reported $1,513m for 2022.
+- **What the forecast got wrong.** The whole gap is the Activision forecast: 2022 revenue $8,956m against $7,528m
+  reported, net income $2,541m against $1,513m. Management's December 2021 forecasts in the merger proxy were
+  already cut for "the underperformance of the recently launched version of Call of Duty"; the public outlook of
+  November 2021 that this forecast is built on was not. The forecast is kept as it was, with this reported next to
+  it, rather than re-fitted after the fact.
+- **Goodwill.** Estimated at $48.1bn from the forecast balance sheet and the assumed intangibles, against $51.0bn
+  reported; intangibles came to 29% of the price, not the assumed 25%.
+
+The Deal sheet of the workbook carries all of this as formulas linked to the Model and Valuation sheets, with every
+Microsoft figure in blue and its 10-K page in a cell comment; tests find each figure on its page.
 
 ## Quick start
 
@@ -151,6 +196,7 @@ python -m cvm panel
 python -m cvm show ATVI --as-of 2022-01-14
 python -m cvm model --check            # forecast, Excel workbook, recalculation check
 python -m cvm value                    # WACC, DCF, multiples, sensitivities, proxy benchmark
+python -m cvm deal                     # premium, financing, accretion/dilution, purchase-price allocation
 pytest -q
 ```
 
