@@ -155,6 +155,7 @@ def write(path: str | Path, model: Model | None = None, cached: bool = True) -> 
                                  model.values[(row.name, y)] if cached else 0)
 
     _valuation_sheet(wb, f, fmt, model, pos, cached)
+    _deal_sheet(wb, f, fmt, model, pos, cached)
 
     # ---------------------------------------------------------------- Checks
     ck = wb.add_worksheet("Checks")
@@ -387,6 +388,159 @@ def _valuation_sheet(wb, f, fmt, model, pos, cached=True):
         ws.write_number(r, 1 + j, x, fmt(num, "reported"))
 
 
+DCELL: dict[str, str] = {}
+
+
+def _deal_sheet(wb, f, fmt, model, pos, cached=True):
+    from .deal import ATVI_2022, ATVI_2022_DOC, MSFT, NOTE8, VWAP_PREMIUM, Deal
+    d = Deal(model)
+    acc, al, pr, fi = d.accretion(), d.allocation(), d.premium(), d.financing()
+    ws = wb.add_worksheet("Deal")
+    ws.set_column(0, 0, 58); ws.set_column(1, 6, 19); ws.set_column(7, 7, 70)
+    ws.write(0, 0, "Microsoft / Activision Blizzard: the deal from Microsoft's side ($m, except per share)", f["title"])
+    ws.write(1, 0, "Blue: from filings (hover for the page). Yellow: assumption. Black: formula.", f["note"])
+    M = lambda name, year: f"Model!{xl_rowcol_to_cell(pos[name], COL[year])}"
+    num, pct, ps = "#,##0;(#,##0)", "0.0%", "0.00"
+    r = 3
+
+    def put(name, label, value=None, formula=None, nf=num, kind="calc", note=None, cache=0.0, bold=False):
+        nonlocal r
+        ws.write(r, 0, label, wb.add_format({"bold": bold}) if bold else None)
+        if formula is None:
+            ws.write_number(r, 1, value, fmt(nf, kind))
+        else:
+            ws.write_formula(r, 1, formula, fmt(nf, "calc", bold), cache if cached else 0)
+        if note:
+            if kind == "reported":
+                ws.write_comment(r, 1, note)
+            ws.write(r, 7, note, f["note"])
+        wb.define_name(f"deal_{name}", f"=Deal!$B${r + 1}")
+        DCELL[name] = f"B{r + 1}"
+        r += 1
+
+    def cite(key):
+        val, doc, page = MSFT[key]
+        return val, f"{doc}, page {page}"
+
+    ws.write(r, 0, "Price", f["sec"]); r += 1
+    put("premium", "Premium to the unaffected price", formula="=val_deal_price/val_price-1", nf=pct, cache=pr["premium"])
+    put("premium_paid", "Premium paid ($m)", formula="=(val_deal_price-val_price)*in_shares_dil",
+        cache=pr["premium_paid"])
+    put("equity_value", "Equity value at $95.00", formula="=val_deal_price*in_shares_dil", cache=pr["equity_value"])
+    put("ev", "Enterprise value (less net cash, end 2021E)", formula="=deal_equity_value-val_net_cash",
+        cache=pr["enterprise_value"])
+    put("vwap", "Implied 30-day average price (50.3% premium, merger proxy)",
+        formula=f"=val_deal_price/(1+{VWAP_PREMIUM})", nf=ps, cache=pr["vwap_30d"])
+    put("vs_dcf", "Offer against the DCF value per share", formula="=val_deal_price/val_per_share-1", nf=pct,
+        cache=pr["price_vs_dcf"])
+
+    r += 1; ws.write(r, 0, "Financing: all cash", f["sec"]); r += 1
+    for key, label in [("fy2021_cash_investments", "Microsoft cash and short-term investments, June 2021"),
+                       ("fy2020_cash_investments", "Microsoft cash and short-term investments, June 2020"),
+                       ("fy2021_interest_income", "Microsoft interest and dividends income, FY2021")]:
+        val, note = cite(key)
+        put(key, label, val, kind="reported", note=note)
+    put("share_of_cash", "Equity value as share of cash and investments",
+        formula="=deal_equity_value/deal_fy2021_cash_investments", nf=pct, cache=fi["share_of_cash"])
+    put("yield_2021", "Pre-tax yield on cash, FY2021",
+        formula="=deal_fy2021_interest_income/AVERAGE(deal_fy2021_cash_investments,deal_fy2020_cash_investments)",
+        nf="0.00%", cache=d.yield_2021)
+
+    r += 1; ws.write(r, 0, "Microsoft FY2023 (to June 2023), reported", f["sec"]); r += 1
+    for key, label, nf in [("fy2023_net_income", "Net income", num), ("fy2023_pretax", "Income before taxes", num),
+                           ("fy2023_tax", "Provision for income taxes", num),
+                           ("fy2023_diluted_shares", "Diluted shares (m)", num), ("fy2023_eps", "Diluted EPS ($)", ps),
+                           ("fy2023_cash_investments", "Cash and short-term investments, June 2023", num),
+                           ("fy2022_cash_investments", "Cash and short-term investments, June 2022", num),
+                           ("fy2023_interest_income", "Interest and dividends income, FY2023", num)]:
+        val, note = cite(key)
+        put(key, label, val, nf=nf, kind="reported", note=note)
+    put("tax", "Effective tax rate", formula="=deal_fy2023_tax/deal_fy2023_pretax", nf=pct, cache=d.tax)
+    put("yield_2023", "Pre-tax yield on cash, FY2023",
+        formula="=deal_fy2023_interest_income/AVERAGE(deal_fy2023_cash_investments,deal_fy2022_cash_investments)",
+        nf="0.00%", cache=d.yield_2023)
+
+    r += 1; ws.write(r, 0, "Purchase accounting", f["sec"]); r += 1
+    put("int_share", "Intangibles as share of price (announcement assumption)", d.intangible_share, nf=pct,
+        kind="input", note="reported: 29% (Note 8)")
+    put("int_life", "Average life of intangibles, years (announcement assumption)", d.intangible_life, nf="0.0",
+        kind="input", note="reported: 24 years marketing, 4 years technology and customer")
+    note8 = "MSFT_10K_FY2024, Note 8"
+    put("price_actual", "Purchase price (Note 8)", NOTE8["purchase_price"], kind="reported", note=note8)
+    for k, label in [("marketing", "Marketing-related intangibles"), ("technology", "Technology-based intangibles"),
+                     ("customer", "Customer-related intangibles")]:
+        a, life = NOTE8[k]
+        put(f"{k}_amount", f"{label} ($m)", a, kind="reported", note=note8)
+        put(f"{k}_life", f"  weighted life, years", life, nf="0", kind="reported", note=note8)
+    put("amort_announcement", "First-year amortization, announcement assumptions",
+        formula="=deal_int_share*deal_equity_value/deal_int_life", cache=acc["first_year_amortization"]["announcement"])
+    put("amort_actual", "First-year amortization, reported allocation",
+        formula="=deal_marketing_amount/deal_marketing_life+deal_technology_amount/deal_technology_life"
+                "+deal_customer_amount/deal_customer_life", cache=acc["first_year_amortization"]["actual"])
+    put("atvi_ni", "Activision net income, July 2022 - June 2023 (forecast)",
+        formula=f"=({M('net_income', 2022)}+{M('net_income', 2023)})/2", cache=d.atvi_ni_fy2023)
+    put("atvi_amort", "Activision's own amortization in that period (forecast)",
+        formula=f"=({M('amort', 2022)}+{M('amort', 2023)})/2", cache=d.atvi_amort_fy2023)
+    put("atvi_ni_actual", "Activision net income 2022, reported", ATVI_2022["net_income"][0], kind="reported",
+        note=f"{ATVI_2022_DOC}, page {ATVI_2022['net_income'][1]}")
+
+    r += 1
+    ws.write(r, 0, "Microsoft FY2023 diluted EPS with Activision from 1 July 2022", f["sec"])
+    cols = [("Announcement", "announcement"), ("Reported allocation", "actual_ppa"),
+            ("No forgone interest", "actual_ppa_ex_interest"), ("Actual earnings", "rebuilt_with_actual_earnings")]
+    for j, (h, _) in enumerate(cols):
+        ws.write(r, 1 + j, h, f["head"])
+    ws.write(r, 5, "Microsoft", f["head"])
+    r += 1
+    spec = {  # (amortization, price, yield, interest on?, Activision earnings)
+        "announcement": ("deal_amort_announcement", "deal_equity_value", "deal_yield_2021", 1, "deal_atvi_ni"),
+        "actual_ppa": ("deal_amort_actual", "deal_price_actual", "deal_yield_2023", 1, "deal_atvi_ni"),
+        "actual_ppa_ex_interest": ("deal_amort_actual", "deal_price_actual", "deal_yield_2023", 0, "deal_atvi_ni"),
+        "rebuilt_with_actual_earnings": ("deal_amort_actual", "deal_price_actual", "deal_yield_2023", 0,
+                                         "deal_atvi_ni_actual"),
+    }
+    lines = ["Microsoft standalone net income", "Plus Activision net income", "Less new amortization after tax",
+             "Less forgone interest after tax", "Pro forma net income", "Pro forma diluted EPS ($)",
+             "Accretion / (dilution)"]
+    top = r
+    for i, label in enumerate(lines):
+        ws.write(top + i, 0, label, wb.add_format({"bold": i >= 4}) if i >= 4 else None)
+    for j, (_, key) in enumerate(cols):
+        am, pr_, yl, on, ni = spec[key]
+        c = 1 + j
+        col = xl_col_to_name(c)
+        res = acc[key]
+        cells = [
+            ("=deal_fy2023_net_income", MSFT["fy2023_net_income"][0], num),
+            (f"={ni}", res["atvi_net_income"], num),
+            (f"=-({am}-deal_atvi_amort)*(1-deal_tax)", -res["amortization_after_tax"], num),
+            (f"=-{on}*{pr_}*{yl}*(1-deal_tax)", -res["forgone_interest_after_tax"], num),
+            (f"=SUM({col}{top + 1}:{col}{top + 4})", res["net_income"], num),
+            (f"={col}{top + 5}/deal_fy2023_diluted_shares", res["eps"], ps),
+            (f"={col}{top + 6}/deal_fy2023_eps-1", res["accretion"], pct),
+        ]
+        for i, (fml, cv, nf) in enumerate(cells):
+            ws.write_formula(top + i, c, fml, fmt(nf, "calc", i >= 4), cv if cached else 0)
+        DCELL[f"eps_{key}"] = f"{col}{top + 6}"
+    ws.write_number(top + 4, 5, NOTE8["pro_forma_fy2023_net_income"], fmt(num, "reported", True))
+    ws.write_number(top + 5, 5, NOTE8["pro_forma_fy2023_eps"], fmt(ps, "reported", True))
+    ws.write_comment(top + 5, 5, "MSFT_10K_FY2024, Note 8: unaudited pro forma, as if acquired 1 July 2022")
+    ws.write_formula(top + 6, 5, f"=F{top + 6}/deal_fy2023_eps-1", fmt(pct, "calc", True),
+                     acc["microsoft_reported"]["accretion"] if cached else 0)
+    r = top + len(lines) + 1
+
+    ws.write(r, 0, "Goodwill", f["sec"]); r += 1
+    put("identifiable", "Identifiable net assets, end 2023E (equity less goodwill and intangibles)",
+        formula=f"={M('equity', 2023)}-{M('goodwill', 2023)}-{M('intangibles', 2023)}",
+        cache=al["identifiable_net_assets"])
+    put("new_intangibles", "New intangibles at the assumed share", formula="=deal_int_share*deal_price_actual",
+        cache=al["intangibles"])
+    put("goodwill", "Goodwill estimated", bold=True,
+        formula="=deal_price_actual-deal_identifiable-deal_new_intangibles+0.21*deal_new_intangibles",
+        cache=al["goodwill"])
+    put("goodwill_actual", "Goodwill reported (Note 8)", NOTE8["goodwill"], kind="reported", note=note8)
+
+
 def recalc_check(model: Model | None = None, tol: float = 1e-6) -> dict:
     """Write the workbook without stored results, recalculate it in LibreOffice, and compare every formula cell
     with the Python model."""
@@ -451,6 +605,22 @@ def recalc_check(model: Model | None = None, tol: float = 1e-6) -> dict:
             compared += 1
             if err > worst[0]:
                 worst = (err, f"grid {i},{j}")
+    from .deal import Deal
+    dl = Deal(model)
+    acc = dl.accretion()
+    dwant = {f"eps_{k}": acc[k]["eps"] for k in ["announcement", "actual_ppa", "actual_ppa_ex_interest",
+                                                 "rebuilt_with_actual_earnings"]}
+    dwant.update(premium=dl.premium()["premium"], goodwill=dl.allocation()["goodwill"],
+                 amort_actual=acc["first_year_amortization"]["actual"], share_of_cash=dl.financing()["share_of_cash"])
+    ds = wb["Deal"]
+    for name, w_ in dwant.items():
+        got = ds[DCELL[name]].value
+        if not isinstance(got, (int, float)):
+            return {"compared": compared, "error": f"deal {name}: {got!r}"}
+        err = abs(got - w_) / max(1.0, abs(w_))
+        compared += 1
+        if err > worst[0]:
+            worst = (err, f"deal {name}")
     checks = {wb["Checks"].cell(r, 1).value: wb["Checks"].cell(r, 2).value for r in range(3, 6)}
     return {"compared": compared, "max_rel_error": worst[0], "worst": worst[1], "ok": worst[0] <= tol,
             "checks": checks}
