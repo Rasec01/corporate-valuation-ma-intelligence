@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import argparse
 from datetime import date
+from pathlib import Path
+
+import pandas as pd
 
 from .data import panel, store
 from .data.sources import filings
@@ -83,6 +86,32 @@ def cmd_externals(a):
         raise SystemExit(f"{len(bad)} input(s) missing or changed; see data/external and cvm/data/external.py")
 
 
+def cmd_model(a):
+    from .model.excel import recalc_check, write
+    from .model.forecast import Model
+    m = Model()
+    rows = ["Total net revenues", "Operating income", "Operating margin", "Net income", "Diluted EPS ($)",
+            "Free cash flow"]
+    t = m.table().loc[rows]
+    with pd.option_context("display.width", 200):
+        print(t.map(lambda v: "" if v != v else f"{v:.1%}" if abs(v) < 1 else f"{v:,.2f}" if abs(v) < 10
+                    else f"{v:,.0f}").to_string())
+    c = m.checks()
+    print(f"2021E vs company outlook: revenue {c['revenue_2021E_vs_outlook']:+.0f}m, "
+          f"EPS {c['eps_2021E_vs_outlook']:+.2f}; balance sheet balances (max gap {c['max_balance_sheet_gap']:.1e})")
+    path = write(a.out)
+    print(f"workbook with live formulas -> {path}")
+    if a.check:
+        r = recalc_check(m)
+        if "skipped" in r:
+            print("recalculation check skipped:", r["skipped"])
+        else:
+            print(f"recalculated in LibreOffice: {r['compared']} formula cells, largest relative difference "
+                  f"from Python {r['max_rel_error']:.1e}")
+            if not r["ok"]:
+                raise SystemExit(f"workbook and model disagree at {r['worst']}")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="cvm")
     sub = ap.add_subparsers(required=True)
@@ -95,6 +124,10 @@ def main():
     x.add_argument("ticker")
     x.set_defaults(fn=cmd_xbrl)
     sub.add_parser("externals").set_defaults(fn=cmd_externals)
+    mo = sub.add_parser("model")
+    mo.add_argument("--out", default=str(Path("outputs") / "ATVI_model.xlsx"))
+    mo.add_argument("--check", action="store_true", help="recalculate in LibreOffice and compare with Python")
+    mo.set_defaults(fn=cmd_model)
     a = ap.parse_args()
     a.fn(a)
 
