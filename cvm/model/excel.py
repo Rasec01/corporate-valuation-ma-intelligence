@@ -154,6 +154,8 @@ def write(path: str | Path, model: Model | None = None, cached: bool = True) -> 
                 ws.write_formula(r, c, render(t, y), fmt(row.fmt, "calc", row.bold),
                                  model.values[(row.name, y)] if cached else 0)
 
+    _valuation_sheet(wb, f, fmt, model, pos, cached)
+
     # ---------------------------------------------------------------- Checks
     ck = wb.add_worksheet("Checks")
     ck.set_column(0, 0, 60); ck.set_column(1, 1, 14)
@@ -183,6 +185,206 @@ RECALC_ALWAYS = """<?xml version="1.0" encoding="UTF-8"?>
 <value>0</value></prop></item>
 </oor:items>
 """
+
+
+GRID_WACC = [0.060, 0.065, 0.070, 0.075, 0.080]
+GRID_G = [0.020, 0.0225, 0.025, 0.0275, 0.030]
+VCELL: dict[str, str] = {}          # name -> Valuation!cell, filled by _valuation_sheet
+
+
+def _valuation_sheet(wb, f, fmt, model, pos, cached=True):
+    from .valuation import DAMODARAN, DEAL_PRICE, MARGINAL_TAX, PRICE, PROXY, SHARES_OUT, SYNTHETIC_RATINGS, Valuation
+    val = Valuation(model)
+    ws = wb.add_worksheet("Valuation")
+    ws.set_column(0, 0, 50); ws.set_column(1, 7, 12); ws.set_column(8, 8, 70)
+    ws.write(0, 0, "Activision Blizzard: valuation as of 14 January 2022 ($m, except per share)", f["title"])
+    ws.write(1, 0, "Discount rates from Damodaran's January 2022 data; cash flows from the Model sheet.", f["note"])
+    M = lambda name, year: f"Model!{xl_rowcol_to_cell(pos[name], COL[year])}"
+    num, pct, x1 = "#,##0;(#,##0)", "0.00%", '0.0"x"'
+    r = 3
+    V = model.values
+    d, mult = val.dcf(), val.multiples()
+    cv = {"debt": val.debt, "cash": val.cash, "equity_mv": val.equity_mv, "de": val.de, "beta": val.beta,
+          "ke": val.cost_equity, "coverage": val.coverage, "spread": val.spread, "kd": val.cost_debt,
+          "we": val.weight_equity, "wacc": val.wacc, "pv_fcf": d["pv_fcf"], "tv": d["terminal_value"],
+          "pv_tv": d["pv_terminal"], "ev": d["ev"], "net_cash": d["net_cash"], "equity": d["equity"],
+          "per_share": d["per_share"], "tv_share": d["tv_share"], "exit_multiple": d["exit_multiple"],
+          "ebitda_2022": val.ebitda[2022], "ebitda_2023": val.ebitda[2023]}
+    for k in ("unaffected", "deal"):
+        cv[f"ev_{k}"] = mult[k]["ev"]
+        cv[f"m22_{k}"], cv[f"m23_{k}"] = mult[k]["ev_ebitda_2022"], mult[k]["ev_ebitda_2023"]
+    for y in (2022, 2023):
+        cv[f"peer_{y}_lo"], cv[f"peer_{y}_hi"] = mult[f"peer_range_{y}"]
+
+    def put(name, label, value=None, formula=None, nf=num, kind="calc", note=None, bold=False):
+        nonlocal r
+        ws.write(r, 0, label, wb.add_format({"bold": bold}) if bold else None)
+        cell = xl_rowcol_to_cell(r, 1)
+        if formula is None:
+            ws.write_number(r, 1, value, fmt(nf, kind))
+        else:
+            ws.write_formula(r, 1, formula, fmt(nf, "calc", bold), cv.get(name, 0) if cached else 0)
+        if note:
+            ws.write(r, 8, note, f["note"])
+        wb.define_name(f"val_{name}", f"=Valuation!${xl_col_to_name(1)}${r + 1}")
+        VCELL[name] = f"Valuation!{cell}"
+        r += 1
+        return f"val_{name}"
+
+    ws.write(r, 0, "Cost of capital", f["sec"]); r += 1
+    put("price", "Share price, 14 January 2022 (last unaffected close)", PRICE, nf="0.00", kind="input",
+        note="atvi_close_2022-01-14.json; consistent with the proxy's 45.3% premium for $95.00")
+    put("shares_out", "Shares outstanding (m)", SHARES_OUT, nf="0.0", kind="input", note="10-Q cover, 26 Oct 2021")
+    put("riskfree", "Risk-free rate", DAMODARAN["riskfree"], nf=pct, kind="input",
+        note="Damodaran: 10-year Treasury at the start of 2022 (histimpl.xls)")
+    put("erp", "Equity risk premium", DAMODARAN["erp"], nf=pct, kind="input",
+        note="Damodaran: implied premium (FCFE) at the start of 2022 (histimpl.xls)")
+    put("beta_u", "Unlevered beta, Software (Entertainment)", DAMODARAN["unlevered_beta"], nf="0.000",
+        kind="input", note="Damodaran January 2022, corrected for cash, 88 firms (betas21.xls)")
+    put("tax_m", "Marginal tax rate (debt)", MARGINAL_TAX, nf=pct, kind="input", note="US federal rate")
+    put("g", "Perpetual growth after 2026", val.growth, nf=pct, kind="input",
+        note="Allen & Company used 2.25%-2.75%")
+    put("debt", "Debt, end 2021E", formula=f"={M('ltd', EST)}")
+    put("cash", "Cash, end 2021E", formula=f"={M('cash', EST)}")
+    put("equity_mv", "Market value of equity", formula="=val_price*val_shares_out")
+    put("de", "Debt / equity (market)", formula="=val_debt/val_equity_mv", nf=pct)
+    put("beta", "Levered beta", formula="=val_beta_u*(1+(1-val_tax_m)*val_de)", nf="0.000")
+    put("ke", "Cost of equity", formula="=val_riskfree+val_beta*val_erp", nf=pct, bold=True)
+    put("coverage", "Interest coverage, 2021E (EBIT / interest expense)",
+        formula=f"={M('ebit', EST)}/(val_debt*in_debt_rate)", nf='0.0"x"')
+    # synthetic rating table, ascending for LOOKUP
+    tbl = sorted(SYNTHETIC_RATINGS)
+    t0 = r
+    put("spread", "Default spread (synthetic rating, Damodaran large-firm table)",
+        formula=f"=LOOKUP(val_coverage,$K${t0 + 2}:$K${t0 + 1 + len(tbl)},$M${t0 + 2}:$M${t0 + 1 + len(tbl)})",
+        nf=pct)
+    ws.write_row(t0, 10, ["Min coverage", "Rating", "Spread Jan 2022"], f["head"])
+    for i, (lo, rating, sp) in enumerate(tbl):
+        ws.write_number(t0 + 1 + i, 10, max(lo, -99), fmt("0.00", "input"))
+        ws.write(t0 + 1 + i, 11, rating)
+        ws.write_number(t0 + 1 + i, 12, sp, fmt(pct, "input"))
+    put("kd", "Pre-tax cost of debt", formula="=val_riskfree+val_spread", nf=pct)
+    put("we", "Weight of equity", formula="=val_equity_mv/(val_equity_mv+val_debt)", nf=pct)
+    put("wacc", "WACC", formula="=val_we*val_ke+(1-val_we)*val_kd*(1-val_tax_m)", nf=pct, bold=True)
+
+    # ---------------------------------------------------------------- free cash flow
+    r += 1
+    ws.write(r, 0, "Unlevered free cash flow (share-based compensation treated as a cost)", f["sec"])
+    for j, y in enumerate(FCST):
+        ws.write(r, 1 + j, f"{y}E", f["head"])
+    r += 1
+    first = r
+    cols = {y: 1 + j for j, y in enumerate(FCST)}
+    wc = lambda y: "=" + "+".join(M(f"d_{w}", y) for w in ["ar", "swdev", "oca", "ap", "defrev", "accrued"])
+    lines = [
+        ("ebit", "Operating income", lambda y: f"={M('ebit', y)}"),
+        ("nopat", "Less tax at the effective rate", lambda y: f"=-{M('ebit', y)}*in_tax_rate"),
+        ("da", "Depreciation and amortization", lambda y: f"={M('dep', y)}+{M('amort', y)}"),
+        ("capex", "Capital expenditure", lambda y: f"=-{M('capex', y)}"),
+        ("wc", "Change in working capital", wc),
+    ]
+    rowof = {}
+    wcv = lambda y: sum(V[(f"d_{w}", y)] for w in ["ar", "swdev", "oca", "ap", "defrev", "accrued"])
+    cache_of = {"ebit": lambda y: V[("ebit", y)], "nopat": lambda y: -V[("ebit", y)] * val.tax,
+              "da": lambda y: V[("dep", y)] + V[("amort", y)], "capex": lambda y: -V[("capex", y)], "wc": wcv}
+    for key, label, fn in lines:
+        ws.write(r, 0, label)
+        for y in FCST:
+            ws.write_formula(r, cols[y], fn(y), fmt(num), cache_of[key](y) if cached else 0)
+        rowof[key] = r
+        r += 1
+    ws.write(r, 0, "Unlevered free cash flow", wb.add_format({"bold": True}))
+    for y in FCST:
+        c = cols[y]
+        ws.write_formula(r, c, "=SUM(" + xl_rowcol_to_cell(first, c) + ":" + xl_rowcol_to_cell(r - 1, c) + ")",
+                         fmt(num, "calc", True), val.ufcf[y] if cached else 0)
+    rowof["ufcf"] = r
+    VCELL["ufcf_row"] = r
+    r += 1
+    ws.write(r, 0, "Years from 31 December 2021")
+    for y in FCST:
+        ws.write_number(r, cols[y], y - EST, fmt("0"))
+    rowof["t"] = r
+    r += 1
+    ws.write(r, 0, "Present value at WACC")
+    for y in FCST:
+        c = cols[y]
+        ws.write_formula(r, c, f"={xl_rowcol_to_cell(rowof['ufcf'], c)}/(1+val_wacc)^{xl_rowcol_to_cell(rowof['t'], c)}",
+                         fmt(num), val.ufcf[y] / (1 + val.wacc) ** (y - EST) if cached else 0)
+    rowof["pv"] = r
+    r += 1
+    U = f"$B${rowof['ufcf'] + 1}:$F${rowof['ufcf'] + 1}"
+    T = f"$B${rowof['t'] + 1}:$F${rowof['t'] + 1}"
+    last_u = f"$F${rowof['ufcf'] + 1}"
+    VCELL["U"], VCELL["T"], VCELL["last_u"] = U, T, last_u
+
+    # ---------------------------------------------------------------- DCF
+    r += 1
+    ws.write(r, 0, "Discounted cash flow", f["sec"]); r += 1
+    put("pv_fcf", "Present value of 2022E-2026E cash flows", formula=f"=SUM(B{rowof['pv'] + 1}:F{rowof['pv'] + 1})")
+    put("tv", "Terminal value at end 2026 (Gordon growth)", formula=f"={last_u}*(1+val_g)/(val_wacc-val_g)")
+    put("pv_tv", "Present value of terminal value", formula="=val_tv/(1+val_wacc)^5")
+    put("ev", "Enterprise value", formula="=val_pv_fcf+val_pv_tv", bold=True)
+    put("net_cash", "Plus net cash, end 2021E", formula="=val_cash-val_debt")
+    put("equity", "Equity value", formula="=val_ev+val_net_cash")
+    put("per_share", "Value per diluted share ($)", formula="=val_equity/in_shares_dil", nf="0.00", bold=True)
+    put("tv_share", "Terminal value as share of enterprise value", formula="=val_pv_tv/val_ev", nf="0%")
+    a26 = f"{M('ebit', 2026)}+{M('dep', 2026)}+{M('amort', 2026)}+{M('sbc', 2026)}+{M('c_restr', 2026)}"
+    put("exit_multiple", "Implied exit multiple of 2026E adjusted EBITDA", formula=f"=val_tv/({a26})", nf=x1)
+
+    # ---------------------------------------------------------------- multiples
+    r += 1
+    ws.write(r, 0, "Multiples (adjusted EBITDA: before share-based compensation and restructuring)", f["sec"]); r += 1
+    for y in (2022, 2023):
+        a = f"{M('ebit', y)}+{M('dep', y)}+{M('amort', y)}+{M('sbc', y)}+{M('c_restr', y)}"
+        put(f"ebitda_{y}", f"Adjusted EBITDA {y}E", formula=f"={a}",
+            note=f"management: ${PROXY['mgmt_ebitda'][y - 2022]:,}m (merger proxy)")
+    put("deal_price", "Deal price ($)", DEAL_PRICE, nf="0.00", kind="input")
+    for name, price in [("unaffected", "val_price"), ("deal", "val_deal_price")]:
+        put(f"ev_{name}", f"Enterprise value at the {name} price", formula=f"={price}*in_shares_dil-val_net_cash")
+        put(f"m22_{name}", f"  EV / adjusted EBITDA 2022E, {name}", formula=f"=val_ev_{name}/val_ebitda_2022", nf=x1)
+        put(f"m23_{name}", f"  EV / adjusted EBITDA 2023E, {name}", formula=f"=val_ev_{name}/val_ebitda_2023", nf=x1)
+    for y, key in [(2022, "comps_2022_multiple"), (2023, "comps_2023_multiple")]:
+        lo, hi = PROXY[key]
+        for tag, mlt in [("lo", lo), ("hi", hi)]:
+            put(f"peer_{y}_{tag}", f"Value per share at {mlt}x {y}E (Allen & Company peer range)",
+                formula=f"=({mlt}*val_ebitda_{y}+val_net_cash)/in_shares_dil", nf="0.00")
+
+    # ---------------------------------------------------------------- sensitivity
+    r += 1
+    ws.write(r, 0, "Value per share: WACC (rows) and perpetual growth (columns)", f["sec"]); r += 1
+    for j, g in enumerate(GRID_G):
+        ws.write_number(r, 1 + j, g, fmt(pct, "input"))
+    gr = r
+    r += 1
+    VCELL["grid"] = (r, 1)
+    gridv = val.grid(GRID_WACC, GRID_G)
+    for i, w in enumerate(GRID_WACC):
+        ws.write_number(r + i, 0, w, fmt(pct, "input"))
+        for j, _ in enumerate(GRID_G):
+            wc_, gc_ = f"$A{r + i + 1}", f"{xl_col_to_name(1 + j)}${gr + 1}"
+            ws.write_formula(r + i, 1 + j,
+                             f"=(SUMPRODUCT({U}/(1+{wc_})^{T})+{last_u}*(1+{gc_})/({wc_}-{gc_})/(1+{wc_})^5"
+                             f"+val_net_cash)/in_shares_dil", fmt("0.00"), gridv[i][j] if cached else 0)
+    r += len(GRID_WACC) + 1
+
+    # ---------------------------------------------------------------- benchmark
+    ws.write(r, 0, "Benchmark: merger proxy, dated 21 March 2022 (after the valuation date; comparison only)", f["sec"])
+    r += 1
+    ws.write_row(r, 1, ["Low $", "High $"], f["head"]); r += 1
+    for label, (lo, hi), note in [
+            ("Allen & Company: DCF", PROXY["dcf_range"],
+             "management forecasts, discount rates 6.5%-8.0%, perpetual growth 2.25%-2.75%"),
+            ("Allen & Company: peers, 2022E EBITDA", PROXY["comps_2022_range"], "13.5x-18.0x; EA, Take-Two, Ubisoft"),
+            ("Allen & Company: peers, 2023E EBITDA", PROXY["comps_2023_range"], "12.5x-15.0x"),
+            ("Allen & Company: precedent transactions", PROXY["precedents_range"], "14.0x-20.0x LTM EBITDA")]:
+        ws.write(r, 0, label)
+        ws.write_number(r, 1, lo, fmt("0.00", "reported")); ws.write_number(r, 2, hi, fmt("0.00", "reported"))
+        ws.write(r, 8, note, f["note"])
+        r += 1
+    ws.write(r, 0, "Management unlevered free cash flow, 2022E-2026E")
+    for j, x in enumerate(PROXY["mgmt_ufcf"]):
+        ws.write_number(r, 1 + j, x, fmt(num, "reported"))
 
 
 def recalc_check(model: Model | None = None, tol: float = 1e-6) -> dict:
@@ -217,6 +419,38 @@ def recalc_check(model: Model | None = None, tol: float = 1e-6) -> dict:
             compared += 1
             if err > worst[0]:
                 worst = (err, f"{row.name} {y}")
+    # valuation sheet against cvm.model.valuation
+    from .valuation import Valuation
+    val = Valuation(model)
+    d, mult = val.dcf(), val.multiples()
+    want = {"wacc": val.wacc, "ke": val.cost_equity, "beta": val.beta, "spread": val.spread, "kd": val.cost_debt,
+            "coverage": val.coverage, "pv_fcf": d["pv_fcf"], "tv": d["terminal_value"], "ev": d["ev"],
+            "net_cash": d["net_cash"], "per_share": d["per_share"], "exit_multiple": d["exit_multiple"],
+            "ebitda_2022": val.ebitda[2022], "ebitda_2023": val.ebitda[2023],
+            "m22_unaffected": mult["unaffected"]["ev_ebitda_2022"], "m22_deal": mult["deal"]["ev_ebitda_2022"],
+            "peer_2022_lo": mult["peer_range_2022"][0], "peer_2022_hi": mult["peer_range_2022"][1]}
+    vs = wb["Valuation"]
+
+    def cell(ref):
+        c = ref.split("!")[1]
+        return vs[c].value
+    for name, w_ in want.items():
+        got = cell(VCELL[name])
+        if not isinstance(got, (int, float)):
+            return {"compared": compared, "error": f"valuation {name}: {got!r}"}
+        err = abs(got - w_) / max(1.0, abs(w_))
+        compared += 1
+        if err > worst[0]:
+            worst = (err, f"valuation {name}")
+    r0, c0 = VCELL["grid"]
+    grid = val.grid(GRID_WACC, GRID_G)
+    for i in range(len(GRID_WACC)):
+        for j in range(len(GRID_G)):
+            got = vs.cell(r0 + i + 1, c0 + j + 1).value
+            err = abs(got - grid[i][j]) / max(1.0, abs(grid[i][j]))
+            compared += 1
+            if err > worst[0]:
+                worst = (err, f"grid {i},{j}")
     checks = {wb["Checks"].cell(r, 1).value: wb["Checks"].cell(r, 2).value for r in range(3, 6)}
     return {"compared": compared, "max_rel_error": worst[0], "worst": worst[1], "ok": worst[0] <= tol,
             "checks": checks}
