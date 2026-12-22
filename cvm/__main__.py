@@ -73,6 +73,16 @@ def cmd_xbrl(a):
         print("not in the SEC's standard-taxonomy facts (e.g. a company-specific tag):", missing)
 
 
+def cmd_externals(a):
+    from .data import external
+    rows = external.check()
+    for name, status in rows:
+        print(f"{name}: {status}")
+    bad = [n for n, st in rows if st != "ok"]
+    if bad:
+        raise SystemExit(f"{len(bad)} input(s) missing or changed; see data/external and cvm/data/external.py")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="cvm")
     sub = ap.add_subparsers(required=True)
@@ -84,6 +94,7 @@ def main():
     x = sub.add_parser("xbrl-check")
     x.add_argument("ticker")
     x.set_defaults(fn=cmd_xbrl)
+    sub.add_parser("externals").set_defaults(fn=cmd_externals)
     a = ap.parse_args()
     a.fn(a)
 
