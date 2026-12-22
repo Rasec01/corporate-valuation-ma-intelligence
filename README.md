@@ -7,7 +7,8 @@ The worked case is **Microsoft's acquisition of Activision Blizzard**: announced
 share in cash ($68.7bn including Activision's net cash), a 45.3% premium to the last close, and completed on
 13 October 2023 for $75.4bn. The project values Activision as of 14 January 2022 using only what was public that
 day, estimates what the deal would do to Microsoft's earnings, and compares both with what happened.
-The plan is in [`docs/DESIGN.md`](docs/DESIGN.md).
+The plan is in [`docs/DESIGN.md`](docs/DESIGN.md); the conclusion is in the
+**[investment memorandum](docs/MEMO.md)**.
 
 ## Status
 
@@ -17,7 +18,7 @@ The plan is in [`docs/DESIGN.md`](docs/DESIGN.md).
 | 2 | Three-statement forecast by segment, Excel model with live formulas | **done** |
 | 3 | WACC, DCF, multiples, sensitivity; benchmarked against the merger-proxy fairness analysis | **done** |
 | 4 | Premium, financing, accretion/dilution, purchase-price allocation; checked against Microsoft's reported figures | **done** |
-| 5 | Investment memorandum | next |
+| 5 | Investment memorandum, generated from the model: [`docs/MEMO.md`](docs/MEMO.md) | **done** |
 
 ## Step 1: the cited panel
 
@@ -187,6 +188,13 @@ goodwill: $48.1bn estimated, $51.0bn reported; intangibles 25% of price assumed,
 The Deal sheet of the workbook carries all of this as formulas linked to the Model and Valuation sheets, with every
 Microsoft figure in blue and its 10-K page in a cell comment; tests find each figure on its page.
 
+## Step 5: the memorandum
+
+[`docs/MEMO.md`](docs/MEMO.md) is a two-page investment memorandum as of 14 January 2022: the recommendation (accept
+$95.00), the offer, the standalone value with its sensitivity, the market view, the deal for Microsoft and the risks,
+with a postscript against what was later reported. It is written by `python -m cvm memo` from the model, and a test
+fails if the committed memo differs from what the model produces, so its figures cannot drift from the numbers.
+
 ## Quick start
 
 ```bash
@@ -197,6 +205,7 @@ python -m cvm show ATVI --as-of 2022-01-14
 python -m cvm model --check            # forecast, Excel workbook, recalculation check
 python -m cvm value                    # WACC, DCF, multiples, sensitivities, proxy benchmark
 python -m cvm deal                     # premium, financing, accretion/dilution, purchase-price allocation
+python -m cvm memo                     # rewrites docs/MEMO.md from the model
 pytest -q
 ```
 
