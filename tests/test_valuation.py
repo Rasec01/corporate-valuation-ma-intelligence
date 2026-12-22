@@ -14,13 +14,14 @@ def have(name):
 @pytest.mark.skipif(not have("damodaran_betas_2022-01.xls"), reason="Damodaran files not downloaded")
 def test_damodaran_inputs_match_the_files():
     import pandas as pd
-    betas = pd.read_excel(external.path("damodaran_betas_2022-01.xls"), "Industry Averages", header=None)
+    read = lambda name, sheet: pd.read_excel(external.path(name), sheet, header=None, engine="calamine")
+    betas = read("damodaran_betas_2022-01.xls", "Industry Averages")
     row = betas[betas[0] == "Software (Entertainment)"].iloc[0]
     assert row[7] == pytest.approx(DAMODARAN["unlevered_beta"], abs=5e-6)       # corrected for cash
-    erp = pd.read_excel(external.path("damodaran_implied_erp.xls"), "Historical Impl Premiums", header=None)
+    erp = read("damodaran_implied_erp.xls", "Historical Impl Premiums")
     start_2022 = erp[erp[0] == 2021].iloc[0]                                    # end of 2021 = start of 2022
     assert start_2022[10] == pytest.approx(DAMODARAN["riskfree"]) and start_2022[15] == pytest.approx(DAMODARAN["erp"])
-    spreads = pd.read_excel(external.path("damodaran_spreads_2022-01.xlsx"), header=None)
+    spreads = read("damodaran_spreads_2022-01.xlsx", "Sheet1")
     table = dict(zip(spreads[0], spreads[1]))
     labels = ["Aaa/AAA", "Aa2/AA", "A1/A+", "A2/A", "A3/A-", "Baa2/BBB", "Ba1/BB+", "Ba2/BB", "B1/B+", "B2/B",
               "B3/B-", "Caa/CCC", "Ca2/CC", "C2/C", "D2/D"]
