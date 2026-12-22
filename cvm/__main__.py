@@ -112,6 +112,36 @@ def cmd_model(a):
                 raise SystemExit(f"workbook and model disagree at {r['worst']}")
 
 
+def cmd_value(a):
+    from .model.excel import GRID_G, GRID_WACC, write
+    from .model.valuation import DEAL_PRICE, PRICE, PROXY, Valuation
+    v = Valuation()
+    d, m = v.dcf(), v.multiples()
+    print(f"WACC {v.wacc:.2%}: cost of equity {v.cost_equity:.2%} (risk-free {v.riskfree:.2%} + beta {v.beta:.3f} "
+          f"x premium {v.erp:.2%}), cost of debt {v.cost_debt:.2%} pre-tax ({v.rating}, coverage "
+          f"{v.coverage:.0f}x), equity weight {v.weight_equity:.1%}")
+    print("unlevered free cash flow: " + ", ".join(f"{y} {x:,.0f}" for y, x in v.ufcf.items()))
+    print(f"DCF at {v.growth:.2%} growth: enterprise value {d['ev']:,.0f}, net cash {d['net_cash']:,.0f}, "
+          f"equity {d['equity']:,.0f} -> ${d['per_share']:.2f} per share "
+          f"(terminal value {d['tv_share']:.0%} of EV, {d['exit_multiple']:.1f}x 2026E adjusted EBITDA)")
+    print(f"market price ${PRICE:.2f} implies a {v.implied_wacc():.2%} discount rate; deal price ${DEAL_PRICE:.2f} "
+          f"implies {v.implied_wacc(DEAL_PRICE):.2%}")
+    print(f"EV / adjusted EBITDA 2022E: {m['unaffected']['ev_ebitda_2022']:.1f}x unaffected, "
+          f"{m['deal']['ev_ebitda_2022']:.1f}x at the deal price "
+          f"(adjusted EBITDA 2022E {v.ebitda[2022]:,.0f}; management {PROXY['mgmt_ebitda'][0]:,})")
+    lo, hi = m["peer_range_2022"]
+    print(f"Allen & Company's 13.5x-18.0x peer range on this EBITDA: ${lo:.2f}-${hi:.2f}")
+    print("value per share, WACC (rows) x growth (columns):")
+    print("        " + "".join(f"{g:>8.2%}" for g in GRID_G))
+    for w, row in zip(GRID_WACC, v.grid(GRID_WACC, GRID_G)):
+        print(f"{w:>8.2%}" + "".join(f"{x:>8.2f}" for x in row))
+    rl, rh = v.reproduce_allen()
+    al, ah = PROXY["dcf_range"]
+    print(f"method check: management cash flows through this DCF with Allen & Company's ranges give "
+          f"${rl:.2f}-${rh:.2f}; Allen & Company reported ${al:.2f}-${ah:.2f}")
+    print(f"workbook -> {write(a.out)}")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="cvm")
     sub = ap.add_subparsers(required=True)
@@ -128,6 +158,9 @@ def main():
     mo.add_argument("--out", default=str(Path("outputs") / "ATVI_model.xlsx"))
     mo.add_argument("--check", action="store_true", help="recalculate in LibreOffice and compare with Python")
     mo.set_defaults(fn=cmd_model)
+    va = sub.add_parser("value")
+    va.add_argument("--out", default=str(Path("outputs") / "ATVI_model.xlsx"))
+    va.set_defaults(fn=cmd_value)
     a = ap.parse_args()
     a.fn(a)
 
