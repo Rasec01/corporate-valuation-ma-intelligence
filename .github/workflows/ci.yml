@@ -10,8 +10,12 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: LibreOffice, to recalculate the Excel model
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libreoffice-calc
       - name: Download the filings and verify checksums
         run: python scripts/fetch_filings.py
       - run: pytest -q
       - name: Build the cited panel
         run: python -m cvm panel
+      - name: Forecast, workbook and recalculation check
+        run: python -m cvm model --check
