@@ -16,6 +16,7 @@ dependencies = [
   "numpy>=1.26",
   "scipy>=1.11",
   "xlsxwriter>=3.1",
+  "openpyxl>=3.1",
 ]
 
 [project.optional-dependencies]
