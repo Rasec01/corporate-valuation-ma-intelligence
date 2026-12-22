@@ -17,6 +17,7 @@ dependencies = [
   "scipy>=1.11",
   "xlsxwriter>=3.1",
   "openpyxl>=3.1",
+  "python-calamine>=0.2",
 ]
 
 [project.optional-dependencies]
