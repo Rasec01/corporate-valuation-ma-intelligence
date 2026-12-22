@@ -174,6 +174,11 @@ def cmd_deal(a):
     print(f"workbook -> {write(a.out)}")
 
 
+def cmd_memo(a):
+    from .memo import write
+    print(f"memo -> {write()}")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="cvm")
     sub = ap.add_subparsers(required=True)
@@ -196,6 +201,7 @@ def main():
     de = sub.add_parser("deal")
     de.add_argument("--out", default=str(Path("outputs") / "ATVI_model.xlsx"))
     de.set_defaults(fn=cmd_deal)
+    sub.add_parser("memo").set_defaults(fn=cmd_memo)
     a = ap.parse_args()
     a.fn(a)
 
