@@ -142,6 +142,38 @@ def cmd_value(a):
     print(f"workbook -> {write(a.out)}")
 
 
+def cmd_deal(a):
+    from .model.deal import ATVI_2022, Deal
+    from .model.excel import write
+    d = Deal()
+    p, f, acc, al = d.premium(), d.financing(), d.accretion(), d.allocation()
+    print(f"premium {p['premium']:.1%} to the unaffected price (${p['premium_paid'] / 1e3:,.1f}bn); equity value "
+          f"${p['equity_value'] / 1e3:,.1f}bn, enterprise value ${p['enterprise_value'] / 1e3:,.1f}bn; "
+          f"the offer is {abs(p['price_vs_dcf']):.1%} {'below' if p['price_vs_dcf'] < 0 else 'above'} the DCF value "
+          f"of ${p['dcf_per_share']:.2f}")
+    print(f"financing: all cash, {f['share_of_cash']:.0%} of Microsoft's ${f['cash_and_investments_jun2021'] / 1e3:,.0f}bn "
+          f"of cash and short-term investments (June 2021), after-tax cost {f['after_tax_cost_of_cash']:.2%}")
+    print("Microsoft FY2023 diluted EPS with Activision from 1 July 2022 (standalone $9.68):")
+    rows = [("announcement assumptions", "announcement"),
+            ("  same, without forgone interest", "announcement_ex_interest"),
+            ("actual allocation (Note 8)", "actual_ppa"),
+            ("  same, without forgone interest", "actual_ppa_ex_interest"),
+            ("  same, Activision's actual 2022 earnings", "rebuilt_with_actual_earnings"),
+            ("Microsoft's reported pro forma", "microsoft_reported")]
+    for label, k in rows:
+        print(f"  {label:<44} ${acc[k]['eps']:.2f}  {acc[k]['accretion']:+.1%}")
+    fy = acc["first_year_amortization"]
+    print(f"first-year amortization of acquired intangibles: ${fy['announcement']:,.0f}m assumed, "
+          f"${fy['actual']:,.0f}m actual (technology intangibles written off over 4 years)")
+    print(f"Microsoft's pro forma implies Activision earned ${acc['implied_atvi_net_income']:,.0f}m; "
+          f"it reported ${ATVI_2022['net_income'][0]:,}m for 2022; this forecast had ${acc['announcement']['atvi_net_income']:,.0f}m")
+    print(f"goodwill: ${al['goodwill'] / 1e3:,.1f}bn estimated, ${al['actual_goodwill'] / 1e3:,.1f}bn reported; "
+          f"intangibles {d.intangible_share:.0%} of price assumed, {al['actual_intangible_share']:.0%} reported")
+    for k, r in d.forecast_outcome().items():
+        print(f"2022 {k.replace('_', ' ')}: forecast {r['forecast']:,.0f}, reported {r['actual']:,.0f} ({r['error']:+.0%})")
+    print(f"workbook -> {write(a.out)}")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="cvm")
     sub = ap.add_subparsers(required=True)
@@ -161,6 +193,9 @@ def main():
     va = sub.add_parser("value")
     va.add_argument("--out", default=str(Path("outputs") / "ATVI_model.xlsx"))
     va.set_defaults(fn=cmd_value)
+    de = sub.add_parser("deal")
+    de.add_argument("--out", default=str(Path("outputs") / "ATVI_model.xlsx"))
+    de.set_defaults(fn=cmd_deal)
     a = ap.parse_args()
     a.fn(a)
 
