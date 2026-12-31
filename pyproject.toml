@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 dependencies = [
-  "ai-financial-due-diligence @ git+https://github.com/Rasec01/ai-financial-due-diligence.git",
+  "ai-financial-due-diligence @ git+https://github.com/Rasec01/ai-financial-due-diligence.git@11abf8c65ceeb5d4bc872b91f5839fce6b0c4a11",
   "duckdb>=1.0",
   "pandas>=2.1",
   "numpy>=1.26",
